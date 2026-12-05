@@ -105,16 +105,16 @@ const DEBRIEF_JSON_SCHEMA = {
             type: 'string',
             description: 'Specific positive insights calibrated to the rider progression stage at this specific session number, directly engaging with and validating the rider written commentary/self-analysis against telemetry (flights, gybe %, speed, or HR efficiency). If flight durations are under 60 seconds, report them in seconds (e.g. 23s, never 0.0m or 0.0 min). Round all speeds to 2 decimal places.'
         },
-        tuningRecommendation: {
+        keyLearnings: {
             type: 'string',
-            description: 'Actionable wing foiling gear advice (wing PSI, foil mast track position in cm, stabilizer shim, or wing/foil sizing), directly addressing any gear feedback, feel, or tuning experiments the rider described in their commentary. Inflatable wings have NO outhauls or downhauls.'
+            description: 'Retrospective post-session diagnosis and learning explaining WHY the session unfolded as it did (e.g. limiting factors like 1st-half vs 2nd-half endurance drop-off, takeoff conversion %, pumping vs foiling HR cost, port/starboard tack asymmetry, wind/gust spread dynamics, hydrodynamic drag, reconciling the rider written feel/commentary against telemetry, or progression trends vs priorRecentSessions). Must be distinct from whatWentWell and techniqueFocus, and must NOT give post-session setup or rigging advice (no wing PSI, foil mast track moves, or stabilizer shim recommendations).'
         },
         techniqueFocus: {
             type: 'string',
             description: 'Concrete technique drill or focus appropriate for their progression stage, building directly upon the self-analysis, challenges, or breakthroughs mentioned in the rider commentary.'
         }
     },
-    required: ['headline', 'whatWentWell', 'tuningRecommendation', 'techniqueFocus']
+    required: ['headline', 'whatWentWell', 'keyLearnings', 'techniqueFocus']
 };
 
 const GAME_PLAN_JSON_SCHEMA = {
@@ -204,9 +204,9 @@ export default async function handler(req, res) {
                 'CRITICAL EQUIPMENT & RIGGING RULES: ' +
                 '1. The sport is strictly WING FOILING (handheld inflatable wing and hydrofoil board). ' +
                 '2. Inflatable wings DO NOT HAVE outhauls, downhauls, booms with outhauls, or sail battens! NEVER advise adjusting outhaul or downhaul. ' +
-                '3. Wing foiling tuning consists strictly of: ' +
-                '   - Inflatable wing: inflation pressure (PSI) on the leading edge and strut (e.g. pump to full spec PSI for canopy rigidity in gusts, standard PSI for low-end grunt), harness line position, or wing size (m²). ' +
-                '   - Hydrofoil & board: foil mast position in the bottom twin US box tracks (slide forward 0.5-1 cm for early lift / light wind; slide back 0.5-1 cm for high-wind gust control), stabilizer shim angle (0° or -0.5° for high speed/control, +0.5° for early lift), and front wing area (cm²). ' +
+                '3. RETROSPECTIVE LEARNING FOCUS (NO POST-SESSION SETUP ADVICE): ' +
+                '   - The session is already over, so the debrief must NOT prescribe rigging or setup changes (no wing PSI, foil mast track cm moves, or stabilizer shim recommendations — those belong in the pre-session Game Plan). ' +
+                '   - Instead, use `keyLearnings` to diagnose the 1-2 highest-signal retrospective takeaways explaining why the session played out the way it did from telemetry, conditions, rider notes, and prior session history. ' +
                 'CHRONOLOGICAL SESSION CONTEXT & OUT-OF-SEQUENCE ANALYSIS: ' +
                 '4. Note `sessionNumber`, `totalSessions`, and `priorSessionsCount` in the payload. ' +
                 '   The user may analyze an older session out of chronological order (e.g. analyzing Session #4 when they currently have 40 sessions logged). ' +
@@ -226,15 +226,15 @@ export default async function handler(req, res) {
                 '   - If the rider commentary explicitly states they did not get on foil (e.g. "didn\'t have anytime on foil", "never got on foil", "no time on foil"), or if top speed was ~4-5 kts: ' +
                 '     * NEVER claim or hallucinate that the rider was on foil! Never state "You spent X% on foil" if the rider says they never got on foil. ' +
                 '     * Treat the session as a "Taxi & Takeoff Progression Session". ' +
-                '     * Explain the hydrodynamics: large boards create significant hull wetted suction and big foils have high displacement drag at 3-4 kts before reaching the ~6-7 kt takeoff threshold. ' +
-                '     * Advise sliding the foil mast 1-2 cm forward in the tracks to generate earlier low-speed pitch lift, pumping the wing to full spec PSI, and bearing away 15-20° off the wind to break hull suction. ' +
+                '     * Explain the hydrodynamics in `keyLearnings`: large boards create significant hull wetted suction and big foils have high displacement drag at 3-4 kts before reaching the ~6-7 kt takeoff threshold (do NOT prescribe mast track or PSI changes). ' +
+                '     * For `techniqueFocus`, advise bearing away 15-20° off the wind to build speed and break hull suction before pumping. ' +
                 '8. METRIC FORMATTING RULES: ' +
                 '   - Flight durations: If the longest flight duration is under 60 seconds (or low), report it in seconds (e.g. "23s", "45s"). NEVER report flight duration as "0.0m" or "0.0 min"! ' +
                 '   - Speeds: Always format and round speed figures to 2 decimal places (e.g. "12.35 kts", never long floating point numbers). ' +
                 'Provide a sharp, encouraging, highly specific 3-part debrief: ' +
-                '1) What Went Well (cite exact metrics and validate the rider written self-analysis), ' +
-                '2) Tuning Recommendation (strictly wing foiling mechanics: wing PSI, foil mast track position in cm, stabilizer shim, or foil/wing sizing, addressing any gear feelings mentioned in their notes), ' +
-                '3) Technique Focus for Next Session (concrete drill directly tackling the focus areas from their self-analysis).';
+                '1) What Went Well (exact metrics, progression wins, and validating the rider written positive observations), ' +
+                '2) Key Learnings & Insights (retrospective diagnosis of limiting factors, conditions-vs-telemetry cause-and-effect, feeling-vs-data reconciliation, or trends vs prior sessions — distinct from points 1 and 3, with zero setup/rigging instructions), ' +
+                '3) Technique Focus for Next Session (one concrete on-water drill targeting the primary limiting factor or focus area from their self-analysis).';
         } else if (mode === 'game_plan') {
             model = 'gemini-3.5-flash-lite';
             schema = GAME_PLAN_JSON_SCHEMA;
@@ -247,7 +247,7 @@ export default async function handler(req, res) {
                 '   - Inflatable wing: inflation pressure (PSI) on the leading edge/strut (pump to full spec PSI for gust stiffness, standard PSI for light wind draft), harness lines, or wing size (m²). ' +
                 '   - Hydrofoil & board: foil mast track position in the US boxes (move forward 0.5-1 cm for light wind lift; move back 0.5-1 cm for gust control in high wind), and rear stabilizer shim angle. ' +
                 '4. RECENT SESSION CONTINUITY: ' +
-                '   - Check `recentSessionAnalysis` (the rider recent debrief, technique focus, tuning recommendation, and power tags). ' +
+                '   - Check `recentSessionAnalysis` (the rider recent debrief, key learnings, technique focus, and power tags). ' +
                 '   - Connect today game plan and water focus to the drill or lesson from their recent session. ' +
                 '5. SELECTED SPOT FOCUS: ' +
                 '   - The rider is physically at `spotName` right now and requesting dockside advice specifically for this spot. Even if another location has better wind, ALWAYS tailor the briefing, rigging, and tactical plan strictly for `spotName` and its forecasted conditions. Do NOT tell them to change locations or drive somewhere else. ' +

@@ -175,18 +175,18 @@ export const buildDeterministicSessionDebrief = (payload) => {
 
     if (!t) {
         const tags = buildDeterministicCoachTags(payload);
+        const powerLabel = tags.powerState.replace(/_/g, ' ');
+        const conditionDriver = spread >= 7
+            ? `The ${spread.toFixed(0)} kt gust spread in ${windStr} created wide power swings on ${payload.gearUsed}, driving a ${powerLabel} feel and ${tags.fatigue} fatigue.`
+            : `Conditions of ${windStr} on ${payload.gearUsed} produced a ${powerLabel} session with ${tags.fatigue} fatigue, giving you a clean logbook baseline at ${payload.spot}.`;
         return {
             headline: `${sessionPrefix}${payload.rating}★ session at ${payload.spot} in ${windStr} on ${payload.gearUsed}.`,
             sessionNumber: payload.sessionNumber || null,
             riderStage: payload.riderStage || null,
             whatWentWell: payload.notes
-                ? `Logged solid water time on ${payload.gearUsed}. Power state registered as ${tags.powerState.replace('_', ' ')} with ${tags.foilSentiment.replace('_', ' ')} foil feel.${payload.sessionNumber ? ` Solid foundation built for Session #${payload.sessionNumber}.` : ''}`
+                ? `Logged solid water time on ${payload.gearUsed}. Power state registered as ${powerLabel} with ${tags.foilSentiment.replace('_', ' ')} foil feel.${payload.sessionNumber ? ` Solid foundation built for Session #${payload.sessionNumber}.` : ''}`
                 : `Consistent session logged at ${payload.spot} with ${payload.gearUsed} in ${windStr}.`,
-            tuningRecommendation: tags.powerState === 'overpowered' || tags.powerState === 'slightly_overpowered'
-                ? `For ${windStr}, slide your foil mast 0.5–1.0 cm back in the tracks and pump wing to full factory PSI for canopy rigidity in gusts, or step down 0.5–1.0m in wing size to keep front-foot pressure manageable.`
-                : tags.powerState === 'underpowered'
-                    ? `In lighter lulls around ${payload.windKts || 12} kts, slide your foil mast 0.5 cm forward in the tracks for earlier takeoff lift, and use standard/slightly softer PSI for maximum low-end draft.`
-                    : `Your ${payload.gearUsed} setup is well matched to ${windStr}; keep this foil mast track position as your baseline reference.`,
+            keyLearnings: `${conditionDriver} Attaching a GPX/TCX or Google Health track in future sessions will unlock deeper endurance, takeoff conversion, and tack-balance diagnostics.`,
             techniqueFocus: isNovice
                 ? `Focus on keeping your hips centered over your front foot during takeoff to avoid stalling or breaching, and keep hands close together on the wing handles/boom.`
                 : `Focus on building board speed slightly off-the-wind (10°–15° below a beam reach) before initiating your pump cadence, and attach a GPX/TCX or Google Health track next session to unlock turn & VMG telemetry.`,
@@ -214,7 +214,7 @@ export const buildDeterministicSessionDebrief = (payload) => {
             ? `As noted in your session commentary, you didn't get up on foil today despite pushing board speed to ${topSpeedStr} kts. Working through the displacement taxi phase on ${payload.gearUsed} is essential muscle memory for learning board balance and finding your stance.`
             : `Logged a dedicated taxi and takeoff practice session on ${payload.gearUsed}, reaching ${topSpeedStr} kts across ${t.distanceKm} km.`;
 
-        const tuningRecommendation = `A larger board has substantial surface area and hull suction that can feel sticky at 3–4 kts before lifting off. Slide your foil mast 1.0–2.0 cm forward in the tracks to generate earlier low-speed pitch lift, and pump your wing to full factory PSI for maximum canopy tension.`;
+        const keyLearnings = `Reaching ${topSpeedStr} kts across ${t.distanceKm} km kept the session in the displacement phase just under the ~5.5–6.5 kt takeoff threshold, where larger-board hull wetted suction and displacement drag absorb most of your pumping effort. This sets a clear ${topSpeedStr} kt speed baseline for tracking future takeoff acceleration.`;
 
         const techniqueFocus = `At ${topSpeedStr} kts you were approaching the ~5.5–6.5 kt takeoff threshold. Bear away 15°–20° off the wind to let the board accelerate through the hull drag hump before pumping, and avoid leaning back on the tail which sinks the board and creates water drag.`;
 
@@ -223,7 +223,7 @@ export const buildDeterministicSessionDebrief = (payload) => {
             sessionNumber: payload.sessionNumber || null,
             riderStage: payload.riderStage || null,
             whatWentWell,
-            tuningRecommendation,
+            keyLearnings,
             techniqueFocus,
             source: 'telemetry_heuristic',
             model: 'Telemetry Coach Engine',
@@ -259,19 +259,87 @@ export const buildDeterministicSessionDebrief = (payload) => {
         }
     }
 
-    let tuningRec = '';
-    if (spread >= 7) {
-        tuningRec = `With a ${spread.toFixed(0)} kt gust spread (${windStr}), slide your foil mast 0.5–1.0 cm back in the tracks to prevent over-foiling in peak gusts, pump leading edge & strut to full recommended PSI to prevent canopy distortion, and rely on your ${payload.gearUsed} glide to bridge lulls.`;
-    } else if (t.takeoffConversionPct != null && t.takeoffConversionPct < 60) {
-        tuningRec = `Your takeoff conversion was ${t.takeoffConversionPct}%: try shifting your foil mast 0.5 cm forward in the tracks or adding +0.5° stabilizer shim to generate earlier low-end lift during speed surges.`;
-    } else if (t.topSpeedKts >= 18) {
-        tuningRec = `Hitting ${topSpeedStr} kts shows strong top-end pace on ${payload.gearUsed}; a slightly flatter (0° or -0.5°) rear stabilizer shim will reduce drag and unlock another 1–2 kts of glide speed.`;
-    } else {
-        tuningRec = `Your ${payload.gearUsed} setup delivered ${t.percentFoil}% foil time in ${windStr}; mark your current foil mast track position as your sweet-spot baseline for ${Math.round(payload.windKts || 16)} kt days.`;
+    const learningInsights = [];
+
+    if (t.firstHalfFoilPct != null && t.secondHalfFoilPct != null && t.enduranceDeltaPct != null && t.enduranceDeltaPct <= -10) {
+        learningInsights.push(
+            `Foil time dropped ${Math.abs(t.enduranceDeltaPct)}% from the first half (${t.firstHalfFoilPct}%) to the second half (${t.secondHalfFoilPct}%), showing that late-session fatigue became the main limiter on sustained flights.`
+        );
     }
 
-    if (/mast|track|shim|position|front foot|back foot|pitch/i.test(notesLower)) {
-        tuningRec = `Addressing your rigging notes: ${tuningRec}`;
+    if (t.takeoffConversionPct != null && t.takeoffConversionPct < 65) {
+        learningInsights.push(
+            `Only ${t.takeoffConversionPct}% of acceleration surges converted into flights, meaning significant energy went into sub-threshold pumping attempts that stalled before full lift.`
+        );
+    }
+
+    if (t.portFoilSec != null && t.starboardFoilSec != null && (t.portFoilSec + t.starboardFoilSec) > 120) {
+        const portPct = Math.round((t.portFoilSec / (t.portFoilSec + t.starboardFoilSec)) * 100);
+        if (Math.abs(portPct - 50) >= 15) {
+            const strongTack = portPct > 50 ? 'Port' : 'Starboard';
+            const weakTack = portPct > 50 ? 'Starboard' : 'Port';
+            learningInsights.push(
+                `Tack split skewed ${portPct}% Port / ${100 - portPct}% Starboard—relying heavily on ${strongTack} tack while cutting ${weakTack} runs short capped overall continuous flight time.`
+            );
+        }
+    }
+
+    if (learningInsights.length < 2 && spread >= 7) {
+        learningInsights.push(
+            `A ${spread.toFixed(0)} kt gust spread (${windStr}) created wide power swings between lulls and peak gusts on ${payload.gearUsed}, requiring active trim changes between cruising and survival mode.`
+        );
+    }
+
+    const priorFoilValues = (payload.priorRecentSessions || [])
+        .map(s => Number(s?.percentFoil))
+        .filter(v => Number.isFinite(v) && v > 0);
+    if (learningInsights.length < 2 && priorFoilValues.length > 0 && Number.isFinite(Number(t.percentFoil))) {
+        const avgPrior = priorFoilValues.reduce((sum, v) => sum + v, 0) / priorFoilValues.length;
+        const delta = Number((Number(t.percentFoil) - avgPrior).toFixed(1));
+        if (Math.abs(delta) >= 5) {
+            const direction = delta > 0 ? `up ${delta}%` : `down ${Math.abs(delta)}%`;
+            learningInsights.push(
+                `Foil time (${t.percentFoil}%) tracked ${direction} against your recent ${avgPrior.toFixed(1)}% baseline across prior sessions, reflecting ${delta > 0 ? 'stronger progression momentum' : 'tougher wind/execution demands today'}.`
+            );
+        }
+    }
+
+    if (learningInsights.length < 2 && t.enduranceDeltaPct != null && t.enduranceDeltaPct >= 8) {
+        learningInsights.push(
+            `You posted a +${t.enduranceDeltaPct}% negative split from the first half (${t.firstHalfFoilPct}%) to the second half (${t.secondHalfFoilPct}%), showing your timing and efficiency sharpened as you warmed up.`
+        );
+    }
+
+    if (learningInsights.length < 2 && t.avgFoilSpeedKts > 0 && (t.topSpeedKts - t.avgFoilSpeedKts) >= 5) {
+        const avgFoilStr = Number(t.avgFoilSpeedKts).toFixed(2);
+        const speedSpreadStr = Number(t.topSpeedKts - t.avgFoilSpeedKts).toFixed(2);
+        learningInsights.push(
+            `There was a ${speedSpreadStr} kt gap between your ${avgFoilStr} kt cruising foil speed and ${topSpeedStr} kt peak burst, indicating top-end speed came from brief gusts rather than sustained trim.`
+        );
+    }
+
+    if (learningInsights.length < 2 && t.takeoffConversionPct != null && t.takeoffConversionPct >= 75) {
+        learningInsights.push(
+            `A ${t.takeoffConversionPct}% takeoff conversion rate confirms your power-to-lift timing was dialed, keeping wasted displacement effort minimal.`
+        );
+    }
+
+    if (learningInsights.length < 2 && t.avgPumpingHr && t.avgPumpingHr >= 155 && t.avgFoilingHr) {
+        learningInsights.push(
+            `Pumping surges spiked heart rate to ${t.avgPumpingHr} bpm versus ${t.avgFoilingHr} bpm on foil, underscoring how every touchdown taxes your aerobic reserve.`
+        );
+    }
+
+    if (learningInsights.length === 0) {
+        const avgFoilStr = Number(t.avgFoilSpeedKts || 0).toFixed(2);
+        learningInsights.push(
+            `Cruising at ${avgFoilStr} kts (peaking at ${topSpeedStr} kts) for ${t.percentFoil}% foil time in ${windStr} establishes a solid performance benchmark for ${payload.spot}.`
+        );
+    }
+
+    let keyLearnings = learningInsights.slice(0, 2).join(' ');
+    if (/mast|track|shim|position|front foot|back foot|pitch|fatigue|tired|overpowered|underpowered|gust|lull|drag|slow|feel|felt/i.test(notesLower)) {
+        keyLearnings = `Linking to your session notes: ${keyLearnings}`;
     }
 
     let techniqueFocus = '';
@@ -309,7 +377,7 @@ export const buildDeterministicSessionDebrief = (payload) => {
         sessionNumber: payload.sessionNumber || null,
         riderStage: payload.riderStage || null,
         whatWentWell: whatWentWellParts.join(' '),
-        tuningRecommendation: tuningRec,
+        keyLearnings,
         techniqueFocus,
         source: 'telemetry_heuristic',
         model: 'Telemetry Coach Engine',

@@ -71,7 +71,11 @@ describe('aiCoachService - Phase 5 AI Foil Coach', () => {
         expect(debrief.whatWentWell).toContain('6/8 foiling turns (75% dry completion)');
         expect(debrief.whatWentWell).toContain('138 bpm');
         expect(debrief.whatWentWell).toContain('session commentary');
-        expect(debrief.tuningRecommendation).toContain('gust spread');
+        expect(debrief.keyLearnings).toContain('gust spread');
+        expect(debrief.keyLearnings).not.toBe(debrief.whatWentWell);
+        expect(debrief.keyLearnings).not.toBe(debrief.techniqueFocus);
+        expect(debrief.keyLearnings).not.toMatch(/slide your foil mast|pump.*psi|stabilizer shim|outhaul/i);
+        expect(debrief.tuningRecommendation).toBeUndefined();
         expect(debrief.techniqueFocus).toBeTruthy();
     });
 
@@ -86,7 +90,8 @@ describe('aiCoachService - Phase 5 AI Foil Coach', () => {
 
         const debrief = buildDeterministicSessionDebrief(payload);
         expect(debrief.whatWentWell).toContain('session commentary');
-        expect(debrief.tuningRecommendation).toContain('Addressing your rigging notes');
+        expect(debrief.keyLearnings).toContain('Linking to your session notes');
+        expect(debrief.keyLearnings).not.toMatch(/slide your foil mast|pump.*psi|stabilizer shim|outhaul/i);
         expect(debrief.techniqueFocus).toContain('Addressing your footwork commentary');
     });
 
@@ -127,8 +132,8 @@ describe('aiCoachService - Phase 5 AI Foil Coach', () => {
         expect(debrief.headline).toContain('Session #3 of 35');
         expect(debrief.whatWentWell).toContain('Session #3 (Novice • First Flights)');
         expect(debrief.whatWentWell).toContain('Center hips over front foot');
-        expect(debrief.tuningRecommendation).not.toContain('outhaul');
-        expect(debrief.tuningRecommendation).toContain('foil mast');
+        expect(debrief.keyLearnings).not.toMatch(/slide your foil mast|pump.*psi|stabilizer shim|outhaul/i);
+        expect(debrief.keyLearnings).toBeTruthy();
     });
 
     it('synthesizes recent session debrief focus into the pre-session game plan', () => {
@@ -172,8 +177,10 @@ describe('aiCoachService - Phase 5 AI Foil Coach', () => {
         expect(debrief.headline).toContain('Takeoff & Taxi Session');
         expect(debrief.whatWentWell).not.toContain('% of the session on foil');
         expect(debrief.whatWentWell).toContain("didn't get up on foil");
-        expect(debrief.tuningRecommendation).toContain('larger board');
-        expect(debrief.tuningRecommendation).toContain('Slide your foil mast 1.0–2.0 cm forward');
+        expect(debrief.keyLearnings).toContain('hull wetted suction');
+        expect(debrief.keyLearnings).toContain('displacement drag');
+        expect(debrief.keyLearnings).toContain('takeoff threshold');
+        expect(debrief.keyLearnings).not.toMatch(/slide your foil mast|pump.*psi|outhaul/i);
         expect(debrief.techniqueFocus).toContain('takeoff threshold');
     });
 
@@ -215,5 +222,89 @@ describe('aiCoachService - Phase 5 AI Foil Coach', () => {
         expect(debrief.whatWentWell).not.toContain('0.0 min');
         expect(debrief.whatWentWell).toContain('15.85 kts');
         expect(debrief.headline).toContain('15.85 kts Peak Speed');
+    });
+
+    it('diagnoses retrospective limiting factors (endurance drop, low takeoff conversion, tack asymmetry, prior baseline) and no-telemetry fallback without setup advice', () => {
+        const enduranceAndTakeoffPayload = buildCompactSessionPayload({
+            ...mockEntry,
+            windGusts: 20, // narrow spread so endurance & takeoff conversion trigger first
+            notes: 'Legs felt heavy in the second half.',
+            foilAnalysis: {
+                ...mockEntry.foilAnalysis,
+                maneuvers: {
+                    ...mockEntry.foilAnalysis.maneuvers,
+                    portFoilSec: 1800,
+                    starboardFoilSec: 600
+                },
+                efficiency: {
+                    ...mockEntry.foilAnalysis.efficiency,
+                    takeoffConversionRate: 48,
+                    firstHalfFoilPct: 74,
+                    secondHalfFoilPct: 52
+                }
+            }
+        });
+
+        const debrief1 = buildDeterministicSessionDebrief(enduranceAndTakeoffPayload);
+        expect(debrief1.keyLearnings).toContain('Linking to your session notes');
+        expect(debrief1.keyLearnings).toContain('dropped 22%');
+        expect(debrief1.keyLearnings).toContain('48%');
+        expect(debrief1.keyLearnings).not.toMatch(/slide your foil mast|pump.*psi|stabilizer shim|outhaul/i);
+
+        const tackAndPriorPayload = buildCompactSessionPayload(
+            {
+                ...mockEntry,
+                windGusts: 20,
+                notes: 'Clean flat water cruise.',
+                foilAnalysis: {
+                    ...mockEntry.foilAnalysis,
+                    stats: {
+                        ...mockEntry.foilAnalysis.stats,
+                        percentFoil: 68
+                    },
+                    maneuvers: {
+                        ...mockEntry.foilAnalysis.maneuvers,
+                        portFoilSec: 1800,
+                        starboardFoilSec: 600
+                    },
+                    efficiency: {
+                        takeoffConversionRate: 80,
+                        firstHalfFoilPct: 68,
+                        secondHalfFoilPct: 68
+                    }
+                }
+            },
+            null,
+            {
+                sessionNumber: 12,
+                totalSessions: 12,
+                priorSessionsCount: 11,
+                priorRecentSessions: [
+                    { percentFoil: 52 },
+                    { percentFoil: 56 }
+                ]
+            }
+        );
+
+        const debrief2 = buildDeterministicSessionDebrief(tackAndPriorPayload);
+        expect(debrief2.keyLearnings).toContain('75% Port / 25% Starboard');
+        expect(debrief2.keyLearnings).toContain('up 14%');
+        expect(debrief2.keyLearnings).not.toMatch(/slide your foil mast|pump.*psi|stabilizer shim|outhaul/i);
+
+        const noTelemetryPayload = buildCompactSessionPayload({
+            id: 'sess-notelemetry',
+            date: '2026-10-28T14:00:00.000Z',
+            locationName: 'Melville Waters',
+            rating: 4,
+            windSpeed: 16,
+            windGusts: 25,
+            gearUsed: '5m Wing, 950cm² Foil',
+            notes: 'Gusty afternoon session, arms tired by the end.'
+        });
+
+        const debriefNoTel = buildDeterministicSessionDebrief(noTelemetryPayload);
+        expect(debriefNoTel.keyLearnings).toContain('9 kt gust spread');
+        expect(debriefNoTel.keyLearnings).toContain('GPX/TCX');
+        expect(debriefNoTel.keyLearnings).not.toMatch(/slide your foil mast|pump.*psi|stabilizer shim|outhaul/i);
     });
 });

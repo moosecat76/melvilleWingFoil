@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { subscribeToJournalEntries, updateJournalEntry } from '../services/journalService';
 import { analyzeSession, formatDurationSec } from '../services/foilAnalysisService';
 import { generateSessionCoachDebrief, extractSessionCoachTags } from '../services/aiCoachService';
-import { ArrowLeft, MapPin, Wind, Clock, Compass, Activity, Zap, Award, Sparkles, RefreshCw, CheckCircle2, Sliders, Target, History } from 'lucide-react';
+import { ArrowLeft, MapPin, Wind, Clock, Compass, Activity, Zap, Award, Sparkles, RefreshCw, CheckCircle2, Lightbulb, Target, History } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
@@ -435,14 +435,25 @@ const SessionDetailPage = () => {
                                 </p>
                             </div>
 
-                            <div style={{ background: 'rgba(0,0,0,0.28)', padding: '12px', borderRadius: '8px', borderLeft: '3px solid #38bdf8' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase', marginBottom: '6px' }}>
-                                    <Sliders size={14} /> Tuning Recommendation
-                                </div>
-                                <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                                    {coachDebrief.tuningRecommendation}
-                                </p>
-                            </div>
+                            {(() => {
+                                const learningsText = coachDebrief.keyLearnings || coachDebrief.tuningRecommendation;
+                                const isLegacyTuning = !coachDebrief.keyLearnings && Boolean(coachDebrief.tuningRecommendation);
+                                return (
+                                    <div style={{ background: 'rgba(0,0,0,0.28)', padding: '12px', borderRadius: '8px', borderLeft: '3px solid #38bdf8' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase', marginBottom: '6px' }}>
+                                            <Lightbulb size={14} /> {isLegacyTuning ? 'Key Learnings (Legacy Setup Note)' : 'Key Learnings & Insights'}
+                                        </div>
+                                        <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                                            {learningsText}
+                                        </p>
+                                        {isLegacyTuning && (
+                                            <p style={{ margin: '6px 0 0 0', fontSize: '0.74rem', color: '#94a3b8', fontStyle: 'italic' }}>
+                                                Regenerate Coach Analysis to update this section to retrospective Key Learnings.
+                                            </p>
+                                        )}
+                                    </div>
+                                );
+                            })()}
 
                             <div style={{ background: 'rgba(0,0,0,0.28)', padding: '12px', borderRadius: '8px', borderLeft: '3px solid #a78bfa' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#a78bfa', textTransform: 'uppercase', marginBottom: '6px' }}>
