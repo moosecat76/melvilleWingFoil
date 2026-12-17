@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
-import { Wind, Navigation, ThumbsUp, ThumbsDown, ArrowUp, AlertTriangle, Anchor, Waves, LogIn, LogOut, User } from 'lucide-react';
+import { Wind, Navigation, ThumbsUp, ThumbsDown, ArrowUp, AlertTriangle, Anchor, Waves, LogIn, LogOut, User, ExternalLink } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Area, ComposedChart, ReferenceLine, ReferenceArea, Label } from 'recharts';
-import { getWeatherForecast, getTideForecast, getActualWeather, processChartData } from '../services/weatherService';
+import { getWeatherForecast, getTideForecast, getActualWeather, processChartData, mergeObservedIntoChartData } from '../services/weatherService';
 import { getWindRating, getGearRecommendation } from '../services/recommendationService';
 import { useLocation } from '../context/LocationContext';
 import { useAuth } from '../context/AuthContext';
@@ -44,6 +44,32 @@ const CustomArrowDot = (props) => {
     );
 };
 
+const ObservedArrowDot = (props) => {
+    const { cx, cy, payload, index } = props;
+    if (cx == null || cy == null || payload?.observedSpeed == null) return null;
+    if (index % 3 !== 0) return null;
+
+    if (payload.observedDirection == null) {
+        return <circle cx={cx} cy={cy} r={2.5} fill="var(--status-success)" />;
+    }
+
+    return (
+        <svg x={cx - 10} y={cy - 10} width={20} height={20} style={{ overflow: 'visible' }}>
+            <line
+                x1="10" y1="10" x2="10" y2="-5"
+                stroke="var(--status-success)"
+                strokeWidth="2"
+                transform={`rotate(${payload.observedDirection + 180} 10 10)`}
+            />
+            <polygon
+                points="10,-8 6,0 14,0"
+                fill="var(--status-success)"
+                transform={`rotate(${payload.observedDirection + 180} 10 10)`}
+            />
+        </svg>
+    );
+};
+
 const ForecastPage = () => {
     const { locations, currentLocation, switchLocation, resetToDefaultLocation } = useLocation();
     const { user, login, logout, loading: authLoading } = useAuth();
@@ -58,6 +84,7 @@ const ForecastPage = () => {
     const [data, setData] = useState([]);
     const [daily, setDaily] = useState(null);
     const [current, setCurrent] = useState(null);
+    const [observedHistory, setObservedHistory] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [allLocationForecasts, setAllLocationForecasts] = useState([]);
@@ -154,11 +181,24 @@ const ForecastPage = () => {
                 const processed = processChartData(rawData, tideData);
                 setData(processed);
                 setDaily(rawData.daily);
+                setObservedHistory(
+                    actualWeather?.source === 'bom' && Array.isArray(actualWeather.historical)
+                        ? actualWeather.historical
+                        : []
+                );
 
                 if (actualWeather) {
-                    const diffHours = Math.abs(new Date() - actualWeather.time) / 36e5;
+                    const parsedActualTime = actualWeather.time instanceof Date
+                        ? actualWeather.time
+                        : new Date(actualWeather.time);
+                    const hasValidTime = !isNaN(parsedActualTime.getTime());
+                    const diffHours = hasValidTime ? Math.abs(Date.now() - parsedActualTime.getTime()) / 36e5 : Infinity;
                     if (diffHours < 3) {
-                        setCurrent({ ...actualWeather, isActual: true, tide: processed[0]?.tide });
+                        setCurrent({
+                            ...actualWeather,
+                            isActual: actualWeather.source === 'bom',
+                            tide: processed[0]?.tide
+                        });
                     } else {
                         setCurrent(processed.find(p => Math.abs(p.rawDate - new Date()) < 36e5) || processed[0]);
                     }
@@ -262,7 +302,7 @@ const ForecastPage = () => {
             ? new Date(startOfToday.getTime() + 3 * 24 * 3600 * 1000)
             : null;
 
-        return data
+        const points = data
             .filter(d => d.rawDate >= startCutoff && (!endCutoff || d.rawDate <= endCutoff))
             .map(d => {
                 const s = (unit === 'knots' ? (d.speed || 0) * 0.539957 : (d.speed || 0));
@@ -273,7 +313,14 @@ const ForecastPage = () => {
                     chartGusts: Number(g.toFixed(1))
                 };
             });
-    }, [data, unit, oneDayAgo, forecastDays]);
+
+        return mergeObservedIntoChartData(points, observedHistory, unit);
+    }, [data, observedHistory, unit, oneDayAgo, forecastDays]);
+
+    const hasObservedInChart = useMemo(
+        () => chartData.some(d => d.observedSpeed != null),
+        [chartData]
+    );
 
     const nightBands = useMemo(() => {
         if (!chartData || chartData.length === 0) return [];
@@ -426,8 +473,20 @@ const ForecastPage = () => {
         gustsKmh: current?.gusts
     });
 
-    const displayedSpeed = formatSpeedFromKmh(current?.speed);
-    const displayedGusts = formatSpeedFromKmh(current?.gusts);
+    const getDisplayedWind = (kmhVal, ktVal) => {
+        if (unit === 'knots' && ktVal != null) return String(ktVal);
+        if (unit === 'kmh' && current?.source === 'bom' && kmhVal != null) return String(Math.round(kmhVal));
+        return formatSpeedFromKmh(kmhVal);
+    };
+
+    const displayedSpeed = getDisplayedWind(current?.speed, current?.speedKt);
+    const displayedGusts = getDisplayedWind(current?.gusts, current?.gustsKt);
+
+    const currentObservedTime = (() => {
+        if (!current?.time) return null;
+        const d = current.time instanceof Date ? current.time : new Date(current.time);
+        return isNaN(d.getTime()) ? null : format(d, 'h:mm a');
+    })();
 
     const getRatingIcon = (ratingVal) => {
         if (ratingVal <= 1) return <ThumbsDown />;
@@ -495,24 +554,86 @@ const ForecastPage = () => {
                             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem' }}>
                                 <span className="metric-value">{displayedSpeed}</span>
                                 <span className="metric-label">{unitLabel}</span>
-                                {current?.isActual && (
-                                    <span style={{ fontSize: '0.75rem', color: 'var(--status-success)', fontWeight: 600, border: '1px solid var(--status-success)', padding: '2px 6px', borderRadius: '4px' }}>LIVE</span>
-                                )}
+                                {current?.isActual ? (
+                                    <a
+                                        href={current.sourceUrl || 'https://www.bom.gov.au/products/IDW60901/IDW60901.95620.shtml'}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="View official BOM observations for Melville Water (Inner Dolphin Pylon)"
+                                        style={{
+                                            fontSize: '0.75rem',
+                                            color: 'var(--status-success)',
+                                            fontWeight: 600,
+                                            border: '1px solid var(--status-success)',
+                                            padding: '2px 6px',
+                                            borderRadius: '4px',
+                                            textDecoration: 'none',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                        }}
+                                    >
+                                        LIVE <ExternalLink size={11} />
+                                    </a>
+                                ) : current?.source === 'open-meteo' && current?.sourceUrl ? (
+                                    <a
+                                        href={current.sourceUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Modeled wind from Open-Meteo"
+                                        style={{
+                                            fontSize: '0.7rem',
+                                            color: 'var(--text-secondary)',
+                                            fontWeight: 600,
+                                            border: '1px solid var(--border-color)',
+                                            padding: '2px 6px',
+                                            borderRadius: '4px',
+                                            textDecoration: 'none',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                        }}
+                                    >
+                                        MODEL <ExternalLink size={10} />
+                                    </a>
+                                ) : null}
                             </div>
                             <div style={{ marginTop: '0.25rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
                                 Gusts: <span style={{ color: '#fbbf24', fontWeight: 600 }}>{displayedGusts}</span> {unitLabel}
                             </div>
+                            {currentObservedTime && (
+                                <div style={{ marginTop: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
+                                    {current?.isActual ? 'Observed' : 'Updated'} {currentObservedTime}
+                                    {current?.sourceName ? ` · ${current.sourceName}` : ''}
+                                </div>
+                            )}
                         </div>
                         <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'end', gap: '0.5rem' }}>
                             <div style={{
                                 position: 'relative', width: '60px', height: '60px', border: '2px solid var(--border-color)', borderRadius: '50%',
                                 display: 'flex', justifyContent: 'center', alignItems: 'center', background: 'var(--bg-secondary)'
                             }}>
-                                <div className="wind-compass" style={{ transform: `rotate(${current?.direction + 180}deg)` }}>
-                                    <ArrowUp size={32} color="var(--accent-primary)" />
-                                </div>
-                                <span style={{ position: 'absolute', bottom: '-25px', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                                    {current?.direction}°
+                                {current?.direction != null ? (
+                                    <div className="wind-compass" style={{ transform: `rotate(${current.direction + 180}deg)` }}>
+                                        <ArrowUp size={32} color="var(--accent-primary)" />
+                                    </div>
+                                ) : (
+                                    <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                                        {current?.directionText || '-'}
+                                    </span>
+                                )}
+                                <span style={{
+                                    position: 'absolute',
+                                    bottom: '-25px',
+                                    left: '50%',
+                                    transform: 'translateX(-50%)',
+                                    fontSize: '0.75rem',
+                                    color: 'var(--text-secondary)',
+                                    whiteSpace: 'nowrap',
+                                }}>
+                                    {current?.direction != null
+                                        ? `${current.direction}°${current.directionText ? ` (${current.directionText})` : ''}`
+                                        : (current?.directionText || '-')}
                                 </span>
                             </div>
                         </div>
@@ -642,11 +763,17 @@ const ForecastPage = () => {
                                 </button>
                             </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
                             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 <span style={{ width: '12px', height: '2px', background: 'var(--accent-primary)', display: 'inline-block' }} />
                                 Wind Speed
                             </span>
+                            {hasObservedInChart && (
+                                <span style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--status-success)' }}>
+                                    <span style={{ width: '12px', height: '2.5px', background: 'var(--status-success)', display: 'inline-block' }} />
+                                    Observed (BOM)
+                                </span>
+                            )}
                             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 <span style={{ width: '12px', height: '2px', borderTop: '2px dashed #fbbf24', display: 'inline-block' }} />
                                 Gusts
@@ -728,6 +855,28 @@ const ForecastPage = () => {
                                                     Direction: {data.direction}°
                                                     <ArrowUp size={14} style={{ transform: `rotate(${data.direction + 180}deg)` }} />
                                                 </div>
+                                                {data.observedSpeed != null && (
+                                                    <div style={{ marginTop: '8px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
+                                                        <p style={{ color: 'var(--status-success)', margin: 0 }}>
+                                                            Observed (BOM): <strong>{data.observedSpeed}</strong> {unitLabel}
+                                                        </p>
+                                                        {data.observedGusts != null && (
+                                                            <p style={{ color: 'var(--status-success)', fontSize: '0.85rem', margin: 0 }}>
+                                                                Observed Gusts: <strong>{data.observedGusts}</strong> {unitLabel}
+                                                            </p>
+                                                        )}
+                                                        {(data.observedDirection != null || data.observedDirectionText) && (
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '3px', color: 'var(--status-success)', fontSize: '0.85rem' }}>
+                                                                Observed Dir: {data.observedDirection != null
+                                                                    ? `${data.observedDirection}°${data.observedDirectionText ? ` (${data.observedDirectionText})` : ''}`
+                                                                    : data.observedDirectionText}
+                                                                {data.observedDirection != null && (
+                                                                    <ArrowUp size={13} style={{ transform: `rotate(${data.observedDirection + 180}deg)` }} />
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
                                         );
                                     }
@@ -821,6 +970,21 @@ const ForecastPage = () => {
                                 strokeWidth={2}
                                 dot={<CustomArrowDot getWindRating={getWindRating} idealWindDirection={currentLocation.idealWindDirection} />}
                             />
+
+                            {/* Observed BOM Wind Line */}
+                            {hasObservedInChart && (
+                                <Line
+                                    yAxisId="wind"
+                                    type="monotone"
+                                    dataKey="observedSpeed"
+                                    name="Observed (BOM)"
+                                    stroke="var(--status-success)"
+                                    strokeWidth={2.5}
+                                    dot={<ObservedArrowDot />}
+                                    activeDot={{ r: 5 }}
+                                    connectNulls
+                                />
+                            )}
 
                             {/* Tide Height Line */}
                             <Line
@@ -954,7 +1118,7 @@ const ForecastPage = () => {
             </main>
 
             <footer style={{ marginTop: '4rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.875rem', paddingBottom: '5rem' }}>
-                <p>Data provided by Open-Meteo API & OpenStreetMap. {user ? `Signed in as ${user.displayName}` : ''}</p>
+                <p>Data provided by Bureau of Meteorology (BOM), Open-Meteo API & OpenStreetMap. {user ? `Signed in as ${user.displayName}` : ''}</p>
             </footer>
         </div>
     );

@@ -4,13 +4,79 @@ import { format, isAfter, subHours } from 'date-fns';
 const BASE_URL_FORECAST = 'https://api.open-meteo.com/v1/forecast';
 const BASE_URL_MARINE = 'https://marine-api.open-meteo.com/v1/marine';
 
-// BOM Station: Inner Dolphin Pylon (009091)
-const BOM_JSON_URL = 'http://reg.bom.gov.au/fwo/IDW60901/IDW60901.94610.json';
+// BOM Station: Inner Dolphin Pylon / Melville Water (009091 / WMO 95620)
+export const BOM_STATION_URL = 'https://www.bom.gov.au/products/IDW60901/IDW60901.95620.shtml';
+export const BOM_STATION_NAME = 'BOM Melville Water';
+export const BOM_STATION_COORDS = {
+    latitude: -31.99,
+    longitude: 115.83,
+};
 
 // Keep this as a reference or default, but functions will take overrides
 export const DEFAULT_COORDS = {
     latitude: -32.01303172472861,
     longitude: 115.82947437392544,
+};
+
+const COMPASS_TO_DEGREES = {
+    N: 0,
+    NNE: 23,
+    NE: 45,
+    ENE: 68,
+    E: 90,
+    ESE: 113,
+    SE: 135,
+    SSE: 158,
+    S: 180,
+    SSW: 203,
+    SW: 225,
+    WSW: 248,
+    W: 270,
+    WNW: 293,
+    NW: 315,
+    NNW: 338,
+};
+
+const parse14DigitTimestamp = (raw, isUtc) => {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+    const str = String(raw).trim();
+    if (!/^\d{14}$/.test(str)) return null;
+
+    const year = Number(str.slice(0, 4));
+    const month = Number(str.slice(4, 6));
+    const day = Number(str.slice(6, 8));
+    const hour = Number(str.slice(8, 10));
+    const minute = Number(str.slice(10, 12));
+    const second = Number(str.slice(12, 14));
+
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+        return null;
+    }
+
+    const date = isUtc
+        ? new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+        : new Date(year, month - 1, day, hour, minute, second);
+
+    return isNaN(date.getTime()) ? null : date;
+};
+
+/**
+ * Parses BOM 14-digit timestamps (YYYYMMDDHHmmss), preferring UTC aifstime_utc.
+ */
+export const parseBomTimestamp = (aifstimeUtc, localDateTimeFull) => {
+    return parse14DigitTimestamp(aifstimeUtc, true) || parse14DigitTimestamp(localDateTimeFull, false);
+};
+
+/**
+ * Converts a 16-point BOM compass string (e.g. "E", "WSW") to degrees (0-359).
+ */
+export const compassToDegrees = (dir) => {
+    if (typeof dir !== 'string') return null;
+    const normalized = dir.trim().toUpperCase();
+    if (!normalized || normalized === 'CALM' || normalized === '-') return null;
+    return Object.prototype.hasOwnProperty.call(COMPASS_TO_DEGREES, normalized)
+        ? COMPASS_TO_DEGREES[normalized]
+        : null;
 };
 
 export const getWeatherForecast = async (lat = DEFAULT_COORDS.latitude, lon = DEFAULT_COORDS.longitude) => {
@@ -53,35 +119,47 @@ export const getTideForecast = async (lat = DEFAULT_COORDS.latitude, lon = DEFAU
 };
 
 export const getActualWeather = async (lat = DEFAULT_COORDS.latitude, lon = DEFAULT_COORDS.longitude) => {
-    // Only use BOM if we are at the default location (Melville), otherwise strictly use Open-Meteo
-    const isDefaultLocation = Math.abs(lat - DEFAULT_COORDS.latitude) < 0.0001 && Math.abs(lon - DEFAULT_COORDS.longitude) < 0.0001;
+    // Only use BOM Inner Dolphin Pylon if coordinates are near Melville Water / Dolphin Pylon (~5km)
+    const isMelvilleLocation =
+        (Math.abs(lat - DEFAULT_COORDS.latitude) < 0.05 && Math.abs(lon - DEFAULT_COORDS.longitude) < 0.05) ||
+        (Math.abs(lat - BOM_STATION_COORDS.latitude) < 0.05 && Math.abs(lon - BOM_STATION_COORDS.longitude) < 0.05);
 
-    let historicalActuals = [];
-
-    if (isDefaultLocation) {
+    if (isMelvilleLocation) {
         try {
-            // In browser dev, use the Vite proxy to avoid CORS errors
-            const isLocalDev = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-            const url = isLocalDev ? '/api/bom' : BOM_JSON_URL;
-
-            const response = await axios.get(url, { timeout: 3000 });
+            const response = await axios.get('/api/bom', { timeout: 6000 });
             const observations = response.data?.observations?.data;
 
-            if (observations && observations.length > 0) {
-                // Map all observations to a consistent format
-                historicalActuals = observations.map(obs => ({
-                    time: new Date(obs.local_date_time_full),
-                    speed: obs.wind_spd_kmh,
-                    direction: obs.wind_dir_deg,
-                    gusts: obs.gust_kmh,
-                    temp: obs.air_temp
-                }));
+            if (Array.isArray(observations) && observations.length > 0) {
+                // Map all observations with valid timestamps to a consistent format
+                const historicalActuals = observations
+                    .map(obs => {
+                        const time = parseBomTimestamp(obs.aifstime_utc, obs.local_date_time_full);
+                        if (!time) return null;
+                        const rawDir = typeof obs.wind_dir === 'string' ? obs.wind_dir.trim() : null;
+                        return {
+                            time,
+                            speed: obs.wind_spd_kmh ?? null,
+                            gusts: obs.gust_kmh ?? null,
+                            speedKt: obs.wind_spd_kt ?? null,
+                            gustsKt: obs.gust_kt ?? null,
+                            direction: compassToDegrees(rawDir),
+                            directionText: rawDir && rawDir !== '-' ? rawDir : null,
+                            temp: obs.air_temp ?? null,
+                            localDateTimeLabel: obs.local_date_time || null,
+                        };
+                    })
+                    .filter(Boolean);
 
-                const latest = historicalActuals[0];
-                return {
-                    ...latest,
-                    historical: historicalActuals
-                };
+                if (historicalActuals.length > 0) {
+                    const latest = historicalActuals[0];
+                    return {
+                        ...latest,
+                        source: 'bom',
+                        sourceName: BOM_STATION_NAME,
+                        sourceUrl: BOM_STATION_URL,
+                        historical: historicalActuals,
+                    };
+                }
             }
         } catch (error) {
             // Graceful fallback to Open-Meteo
@@ -99,12 +177,19 @@ export const getActualWeather = async (lat = DEFAULT_COORDS.latitude, lon = DEFA
             },
         });
         const current = response.data.current;
+        const parsedTime = current.time ? new Date(current.time) : new Date();
         return {
-            time: new Date(),
+            time: isNaN(parsedTime.getTime()) ? new Date() : parsedTime,
             speed: current.wind_speed_10m,
             direction: current.wind_direction_10m,
             gusts: current.wind_gusts_10m,
-            historical: []
+            speedKt: null,
+            gustsKt: null,
+            directionText: null,
+            source: 'open-meteo',
+            sourceName: 'Open-Meteo',
+            sourceUrl: 'https://open-meteo.com/',
+            historical: [],
         };
     } catch (e) {
         console.error(e);
@@ -180,6 +265,78 @@ export const processTodayChartData = (forecastData, actualData) => {
             actualSpeed: hasActual ? closestActual.speed : null,
             actualGusts: hasActual ? closestActual.gusts : null,
             actualDirection: hasActual ? closestActual.direction : null,
+        };
+    });
+};
+
+const MAX_OBSERVED_MATCH_MS = 35 * 60 * 1000;
+
+/**
+ * Overlays BOM observed wind observations onto hourly forecast chart points.
+ * Matches the closest observation within 35 minutes and preserves exact native units.
+ */
+export const mergeObservedIntoChartData = (chartPoints, observedHistory, unit = 'knots') => {
+    if (!Array.isArray(chartPoints)) return [];
+
+    const validObservations = Array.isArray(observedHistory)
+        ? observedHistory
+            .map(obs => {
+                if (!obs || !obs.time) return null;
+                const ms = obs.time instanceof Date ? obs.time.getTime() : new Date(obs.time).getTime();
+                return isNaN(ms) ? null : { obs, ms };
+            })
+            .filter(Boolean)
+        : [];
+
+    if (validObservations.length === 0) {
+        return chartPoints.map(p => ({
+            ...p,
+            observedSpeed: null,
+            observedGusts: null,
+            observedDirection: null,
+            observedDirectionText: null,
+        }));
+    }
+
+    const toDisplayValue = (kmhVal, ktVal) => {
+        if (unit === 'knots') {
+            if (ktVal != null) return ktVal;
+            return kmhVal != null ? Number((kmhVal * 0.539957).toFixed(1)) : null;
+        }
+        return kmhVal != null ? Math.round(kmhVal) : null;
+    };
+
+    return chartPoints.map(p => {
+        const pMs = typeof p.time === 'number' ? p.time : new Date(p.time).getTime();
+        let best = null;
+        let bestDiff = Infinity;
+
+        if (!isNaN(pMs)) {
+            for (const entry of validObservations) {
+                const diff = Math.abs(entry.ms - pMs);
+                if (diff <= MAX_OBSERVED_MATCH_MS && diff < bestDiff) {
+                    best = entry.obs;
+                    bestDiff = diff;
+                }
+            }
+        }
+
+        if (!best) {
+            return {
+                ...p,
+                observedSpeed: null,
+                observedGusts: null,
+                observedDirection: null,
+                observedDirectionText: null,
+            };
+        }
+
+        return {
+            ...p,
+            observedSpeed: toDisplayValue(best.speed, best.speedKt),
+            observedGusts: toDisplayValue(best.gusts, best.gustsKt),
+            observedDirection: best.direction ?? null,
+            observedDirectionText: best.directionText ?? null,
         };
     });
 };

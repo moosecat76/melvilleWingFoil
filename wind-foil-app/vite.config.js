@@ -44,21 +44,13 @@ const localApiPlugin = () => ({
 
     mountEndpoint('/api/ai-coach', './api/ai-coach.js');
     mountEndpoint('/api/google-fit-token', './api/google-fit-token.js');
+    mountEndpoint('/api/bom', './api/bom.js');
   }
 });
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), localApiPlugin()],
-  server: {
-    proxy: {
-      '/api/bom': {
-        target: 'http://reg.bom.gov.au',
-        changeOrigin: true,
-        rewrite: () => '/fwo/IDW60901/IDW60901.94610.json',
-      },
-    },
-  },
   build: {
     chunkSizeWarningLimit: 1500, // Firebase SDK is large
   },

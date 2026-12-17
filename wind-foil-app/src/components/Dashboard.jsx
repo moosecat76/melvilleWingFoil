@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { Wind, Navigation, Calendar, ThumbsUp, ThumbsDown, ArrowUp, AlertTriangle, Anchor, Waves } from 'lucide-react';
+import { Wind, Navigation, Calendar, ThumbsUp, ThumbsDown, ArrowUp, AlertTriangle, Anchor, Waves, ExternalLink } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Area, ComposedChart, ReferenceLine, ReferenceArea, Label, Customized } from 'recharts';
 import { getWeatherForecast, getTideForecast, getActualWeather, processChartData, processTodayChartData } from '../services/weatherService';
 import { getWindRating, getGearRecommendation } from '../services/recommendationService';
@@ -99,9 +99,17 @@ const Dashboard = () => {
                 setDaily(rawData.daily);
 
                 if (actualWeather) {
-                    const diffHours = Math.abs(new Date() - actualWeather.time) / 36e5;
+                    const parsedActualTime = actualWeather.time instanceof Date
+                        ? actualWeather.time
+                        : new Date(actualWeather.time);
+                    const hasValidTime = !isNaN(parsedActualTime.getTime());
+                    const diffHours = hasValidTime ? Math.abs(Date.now() - parsedActualTime.getTime()) / 36e5 : Infinity;
                     if (diffHours < 3) {
-                        setCurrent({ ...actualWeather, isActual: true, tide: processed[0]?.tide }); // Try to grab tide
+                        setCurrent({
+                            ...actualWeather,
+                            isActual: actualWeather.source === 'bom',
+                            tide: processed[0]?.tide
+                        }); // Try to grab tide
                     } else {
                         setCurrent(processed.find(p => Math.abs(p.rawDate - new Date()) < 36e5) || processed[0]);
                     }
@@ -198,9 +206,21 @@ const Dashboard = () => {
     const currentRating = current ? getWindRating(current.speed, current.direction, currentLocation.idealWindDirection) : { label: '-', color: 'grey', rating: 0 };
     const gear = getGearRecommendation(current?.speed, userGear);
 
-    const displayedSpeed = formatSpeed(current?.speed);
-    const displayedGusts = formatSpeed(current?.gusts);
+    const getDisplayedWind = (kmhVal, ktVal) => {
+        if (unit === 'knots' && ktVal != null) return String(ktVal);
+        if (unit === 'kmh' && current?.source === 'bom' && kmhVal != null) return String(Math.round(kmhVal));
+        return formatSpeed(kmhVal);
+    };
+
+    const displayedSpeed = getDisplayedWind(current?.speed, current?.speedKt);
+    const displayedGusts = getDisplayedWind(current?.gusts, current?.gustsKt);
     const unitLabel = unit === 'knots' ? 'kts' : 'km/h';
+
+    const currentObservedTime = (() => {
+        if (!current?.time) return null;
+        const d = current.time instanceof Date ? current.time : new Date(current.time);
+        return isNaN(d.getTime()) ? null : format(d, 'h:mm a');
+    })();
 
     const chartData = data.map(d => {
         const s = (unit === 'knots' ? (d.speed || 0) * 0.539957 : (d.speed || 0));
@@ -277,24 +297,86 @@ const Dashboard = () => {
                             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem' }}>
                                 <span className="metric-value">{displayedSpeed}</span>
                                 <span className="metric-label">{unitLabel}</span>
-                                {current?.isActual && (
-                                    <span style={{ fontSize: '0.75rem', color: 'var(--status-success)', fontWeight: 600, border: '1px solid var(--status-success)', padding: '2px 6px', borderRadius: '4px' }}>LIVE</span>
-                                )}
+                                {current?.isActual ? (
+                                    <a
+                                        href={current.sourceUrl || 'https://www.bom.gov.au/products/IDW60901/IDW60901.95620.shtml'}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="View official BOM observations for Melville Water (Inner Dolphin Pylon)"
+                                        style={{
+                                            fontSize: '0.75rem',
+                                            color: 'var(--status-success)',
+                                            fontWeight: 600,
+                                            border: '1px solid var(--status-success)',
+                                            padding: '2px 6px',
+                                            borderRadius: '4px',
+                                            textDecoration: 'none',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                        }}
+                                    >
+                                        LIVE <ExternalLink size={11} />
+                                    </a>
+                                ) : current?.source === 'open-meteo' && current?.sourceUrl ? (
+                                    <a
+                                        href={current.sourceUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Modeled wind from Open-Meteo"
+                                        style={{
+                                            fontSize: '0.7rem',
+                                            color: 'var(--text-secondary)',
+                                            fontWeight: 600,
+                                            border: '1px solid var(--border-color)',
+                                            padding: '2px 6px',
+                                            borderRadius: '4px',
+                                            textDecoration: 'none',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                        }}
+                                    >
+                                        MODEL <ExternalLink size={10} />
+                                    </a>
+                                ) : null}
                             </div>
                             <div style={{ marginTop: '0.25rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
                                 Gusts: <span style={{ color: 'var(--text-primary)' }}>{displayedGusts}</span> {unitLabel}
                             </div>
+                            {currentObservedTime && (
+                                <div style={{ marginTop: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
+                                    {current?.isActual ? 'Observed' : 'Updated'} {currentObservedTime}
+                                    {current?.sourceName ? ` · ${current.sourceName}` : ''}
+                                </div>
+                            )}
                         </div>
                         <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'end', gap: '0.5rem' }}>
                             <div style={{
                                 position: 'relative', width: '60px', height: '60px', border: '2px solid var(--border-color)', borderRadius: '50%',
                                 display: 'flex', justifyContent: 'center', alignItems: 'center', background: 'var(--bg-secondary)'
                             }}>
-                                <div className="wind-compass" style={{ transform: `rotate(${current?.direction + 180}deg)` }}>
-                                    <ArrowUp size={32} color="var(--accent-primary)" />
-                                </div>
-                                <span style={{ position: 'absolute', bottom: '-25px', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                                    {current?.direction}°
+                                {current?.direction != null ? (
+                                    <div className="wind-compass" style={{ transform: `rotate(${current.direction + 180}deg)` }}>
+                                        <ArrowUp size={32} color="var(--accent-primary)" />
+                                    </div>
+                                ) : (
+                                    <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                                        {current?.directionText || '-'}
+                                    </span>
+                                )}
+                                <span style={{
+                                    position: 'absolute',
+                                    bottom: '-25px',
+                                    left: '50%',
+                                    transform: 'translateX(-50%)',
+                                    fontSize: '0.75rem',
+                                    color: 'var(--text-secondary)',
+                                    whiteSpace: 'nowrap',
+                                }}>
+                                    {current?.direction != null
+                                        ? `${current.direction}°${current.directionText ? ` (${current.directionText})` : ''}`
+                                        : (current?.directionText || '-')}
                                 </span>
                             </div>
                         </div>
@@ -598,7 +680,7 @@ const Dashboard = () => {
             </main >
 
             <footer style={{ marginTop: '4rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
-                <p>Data provided by Open-Meteo API & OpenStreetMap. {user ? `Signed in as ${user.displayName}` : ''}</p>
+                <p>Data provided by Bureau of Meteorology (BOM), Open-Meteo API & OpenStreetMap. {user ? `Signed in as ${user.displayName}` : ''}</p>
             </footer>
         </div >
     );
