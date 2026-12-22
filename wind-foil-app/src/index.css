@@ -87,6 +87,22 @@ html, body {
   border-color: rgba(56, 189, 248, 0.3);
 }
 
+/* Lighter card surface for dense scrolling lists (avoids per-card backdrop-filter compositing cost) */
+.glass-panel-lite {
+  background: rgba(30, 41, 59, 0.88);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.14);
+  transition: border-color 0.2s ease, transform 0.2s ease;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.glass-panel-lite:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.3);
+}
+
 .text-gradient {
   background: linear-gradient(to right, var(--accent-primary), var(--accent-secondary));
   -webkit-background-clip: text;

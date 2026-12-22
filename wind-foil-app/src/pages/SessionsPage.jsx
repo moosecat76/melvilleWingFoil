@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, lazy, Suspense, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense, useMemo } from 'react';
 import { useLocation } from '../context/LocationContext';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -47,6 +47,89 @@ const safeFormatDate = (dateVal, fmt) => {
     }
 };
 
+const PAGE_SIZE = 15;
+
+const TelemetryPreview = React.memo(({ mapPolyline, streams, foilAnalysis }) => {
+    const [hoveredIndex, setHoveredIndex] = useState(null);
+    const [collapsed, setCollapsed] = useState(false);
+    const hoverRafRef = useRef(null);
+
+    const handleHover = useCallback((idx) => {
+        if (hoverRafRef.current) cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = requestAnimationFrame(() => {
+            setHoveredIndex(prev => (prev === idx ? prev : idx));
+        });
+    }, []);
+
+    useEffect(() => () => {
+        if (hoverRafRef.current) cancelAnimationFrame(hoverRafRef.current);
+    }, []);
+
+    if (!mapPolyline) return null;
+
+    return (
+        <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: collapsed ? 0 : '8px' }}>
+                <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--accent-primary)' }}>
+                    Telemetry Preview
+                </span>
+                <button
+                    type="button"
+                    onClick={() => setCollapsed(c => !c)}
+                    style={{
+                        background: 'none',
+                        border: '1px solid var(--border-color)',
+                        color: 'var(--text-secondary)',
+                        borderRadius: '6px',
+                        padding: '2px 8px',
+                        fontSize: '0.74rem',
+                        cursor: 'pointer'
+                    }}
+                >
+                    {collapsed ? 'Show Preview' : 'Hide Preview'}
+                </button>
+            </div>
+
+            {!collapsed && (
+                <>
+                    <CardMediaBoundary>
+                        <Suspense fallback={<div style={{ padding: '20px', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading map...</div>}>
+                            <SessionMap
+                                summary_polyline={mapPolyline}
+                                streams={streams}
+                                highlightIndex={hoveredIndex}
+                            />
+                        </Suspense>
+                    </CardMediaBoundary>
+
+                    {foilAnalysis && (
+                        <div style={{ marginTop: '12px' }}>
+                            <CardMediaBoundary>
+                                <Suspense fallback={null}>
+                                    <FoilAnalysisChart
+                                        analysisData={foilAnalysis}
+                                        onHover={handleHover}
+                                    />
+                                </Suspense>
+                            </CardMediaBoundary>
+                        </div>
+                    )}
+
+                    {streams && (
+                        <div style={{ marginTop: '12px' }}>
+                            <CardMediaBoundary>
+                                <Suspense fallback={null}>
+                                    <HeartRateChart streams={streams} onHover={handleHover} />
+                                </Suspense>
+                            </CardMediaBoundary>
+                        </div>
+                    )}
+                </>
+            )}
+        </div>
+    );
+});
+
 const SessionsPage = () => {
     const { locations, currentLocation } = useLocation();
     const { user, login, loading: authLoading } = useAuth();
@@ -70,6 +153,11 @@ const SessionsPage = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedLocation, setSelectedLocation] = useState('ALL');
     const [minRating, setMinRating] = useState(0);
+    const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+    useEffect(() => {
+        setVisibleCount(PAGE_SIZE);
+    }, [searchQuery, selectedLocation, minRating]);
 
     // Gear state (real-time synced across devices)
     const [userGear, setUserGear] = useState([]);
@@ -105,8 +193,6 @@ const SessionsPage = () => {
     // Form State
     const [logDate, setLogDate] = useState(format(new Date(), 'yyyy-MM-dd'));
     const [logTime, setLogTime] = useState(format(new Date(), 'HH:mm'));
-
-    const [hoveredIndex, setHoveredIndex] = useState(null);
 
     const [newEntry, setNewEntry] = useState({
         notes: '',
@@ -218,36 +304,47 @@ const SessionsPage = () => {
         };
 
         try {
-            // 5.1 Structured Note Mining on Session Save (once per save)
-            if (entryData.notes?.trim() || entryData.foilAnalysis) {
-                try {
-                    entryData.coachTags = await extractSessionCoachTags(entryData, entryData.foilAnalysis);
-                } catch (tagErr) {
-                    console.warn('[SessionsPage] Coach tag extraction skipped:', tagErr);
-                }
-            }
-
+            let savedEntry = null;
             if (editId) {
                 const updated = await updateJournalEntry({ ...entryData, id: editId }, user?.uid);
+                savedEntry = updated || { ...entryData, id: editId };
                 if (updated) {
                     setEntries(prev => prev.map(item => String(item.id) === String(editId) ? updated : item));
                 }
-                showToast('Session & AI Coach tags updated!', 'success');
+                showToast('Session updated!', 'success');
             } else {
                 const added = await addJournalEntry(entryData, user?.uid);
+                savedEntry = added;
                 setEntries(prev => [
                     added,
                     ...prev.filter(item => String(item.id) !== String(added.id) && !isSameJournalEntry(item, added))
                 ]);
-                showToast('Session logged & analyzed by AI Coach!', 'success');
+                showToast('Session logged!', 'success');
             }
 
-            // Reset
+            // Reset & close form immediately so UI feels instant
             setNewEntry({ notes: '', rating: 5, gearUsed: '', windSpeed: '', windGusts: '', windDirection: '', mapPolyline: null, streams: null, activityStats: null, foilAnalysis: null });
             setTcxFileName(null);
             setIsAdding(false);
             setEditId(null);
             setShowGfitDrawer(false);
+
+            // 5.1 Structured Note Mining in the background (non-blocking)
+            if (savedEntry && (entryData.notes?.trim() || entryData.foilAnalysis)) {
+                const targetUid = user?.uid;
+                extractSessionCoachTags(savedEntry, entryData.foilAnalysis)
+                    .then((coachTags) => {
+                        if (!coachTags) return;
+                        const tagged = { ...savedEntry, coachTags };
+                        return updateJournalEntry(tagged, targetUid).then((updatedTagged) => {
+                            const finalEntry = updatedTagged || tagged;
+                            setEntries(prev => prev.map(item => String(item.id) === String(finalEntry.id) ? finalEntry : item));
+                        });
+                    })
+                    .catch((tagErr) => {
+                        console.warn('[SessionsPage] Background coach tag extraction skipped:', tagErr);
+                    });
+            }
         } catch (err) {
             console.error('Failed to save journal entry:', err);
             showToast('Failed to save entry: ' + err.message, 'error');
@@ -432,6 +529,18 @@ const SessionsPage = () => {
         }
     };
 
+    // Pre-compute foil quick stats once per entries change (avoids recomputing during search/filter)
+    const quickStatsMap = useMemo(() => {
+        const map = new Map();
+        for (const entry of entries) {
+            const key = entry.id || entry.date;
+            if (key != null) {
+                map.set(key, getQuickStats(entry));
+            }
+        }
+        return map;
+    }, [entries]);
+
     // Chronological session numbering (1 to N based on ascending session date)
     const sessionNumberMap = useMemo(() => {
         const sorted = [...entries].sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0));
@@ -488,6 +597,11 @@ const SessionsPage = () => {
     }, [entries, selectedLocation, minRating, searchQuery]);
 
     const isFiltered = searchQuery.trim() !== '' || selectedLocation !== 'ALL' || minRating > 0;
+    const visibleEntries = useMemo(
+        () => filteredEntries.slice(0, visibleCount),
+        [filteredEntries, visibleCount]
+    );
+    const remainingCount = Math.max(0, filteredEntries.length - visibleEntries.length);
 
     const handleManualSync = async () => {
         if (!user?.uid || isSyncing) return;
@@ -879,47 +993,12 @@ const SessionsPage = () => {
                         </div>
                     </div>
 
-                    {/* Step 3: Interactive Preview if Telemetry is Loaded */}
-                    {newEntry.mapPolyline && (
-                        <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '16px' }}>
-                            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--accent-primary)', display: 'block', marginBottom: '8px' }}>
-                                Telemetry Preview
-                            </span>
-
-                            <CardMediaBoundary>
-                                <Suspense fallback={<div style={{ padding: '20px', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading map...</div>}>
-                                    <SessionMap
-                                        summary_polyline={newEntry.mapPolyline}
-                                        streams={newEntry.streams}
-                                        highlightIndex={hoveredIndex}
-                                    />
-                                </Suspense>
-                            </CardMediaBoundary>
-
-                            {newEntry.foilAnalysis && (
-                                <div style={{ marginTop: '12px' }}>
-                                    <CardMediaBoundary>
-                                        <Suspense fallback={null}>
-                                            <FoilAnalysisChart
-                                                analysisData={newEntry.foilAnalysis}
-                                                onHover={setHoveredIndex}
-                                            />
-                                        </Suspense>
-                                    </CardMediaBoundary>
-                                </div>
-                            )}
-
-                            {newEntry.streams && (
-                                <div style={{ marginTop: '12px' }}>
-                                    <CardMediaBoundary>
-                                        <Suspense fallback={null}>
-                                            <HeartRateChart streams={newEntry.streams} onHover={setHoveredIndex} />
-                                        </Suspense>
-                                    </CardMediaBoundary>
-                                </div>
-                            )}
-                        </div>
-                    )}
+                    {/* Step 3: Interactive Preview if Telemetry is Loaded (memoized & isolated from form typing) */}
+                    <TelemetryPreview
+                        mapPolyline={newEntry.mapPolyline}
+                        streams={newEntry.streams}
+                        foilAnalysis={newEntry.foilAnalysis}
+                    />
 
                     <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '8px' }}>
                         <button
@@ -1052,8 +1131,8 @@ const SessionsPage = () => {
                             No sessions match your filter criteria.
                         </div>
                     ) : (
-                        filteredEntries.map((entry, index) => {
-                            const analysis = getQuickStats(entry);
+                        visibleEntries.map((entry, index) => {
+                            const analysis = quickStatsMap.get(entry.id || entry.date) || null;
                             const isLatest = index === 0;
                             const safeRating = Math.min(5, Math.max(0, Math.round(Number(entry.rating) || 0)));
                             const hasHeartRateData = Boolean(
@@ -1064,8 +1143,8 @@ const SessionsPage = () => {
                             return (
                                 <div
                                     key={entry.id || `${entry.date}-${index}`}
-                                    className="glass-panel"
-                                    style={{ padding: '16px', cursor: 'pointer', transition: 'border-color 0.2s', overflow: 'hidden', width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}
+                                    className="glass-panel-lite"
+                                    style={{ padding: '16px', cursor: 'pointer', overflow: 'hidden', width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}
                                     onClick={() => navigate(`/session/${entry.id}`)}
                                 >
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', width: '100%', maxWidth: '100%' }}>
@@ -1282,6 +1361,19 @@ const SessionsPage = () => {
                                 </div>
                             );
                         })
+                    )}
+
+                    {remainingCount > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '8px' }}>
+                            <button
+                                type="button"
+                                onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
+                                className="btn-secondary"
+                                style={{ padding: '10px 24px', fontSize: '0.88rem' }}
+                            >
+                                Show more sessions ({remainingCount} remaining)
+                            </button>
+                        </div>
                     )}
                 </div>
             )}

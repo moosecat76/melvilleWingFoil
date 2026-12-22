@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 
 const CustomHrTooltip = ({ active, payload }) => {
@@ -26,56 +26,74 @@ const CustomHrTooltip = ({ active, payload }) => {
     return null;
 };
 
-const HeartRateChart = ({ streams, onHover }) => {
-    if (!streams) return null;
+const HeartRateChart = React.memo(({ streams, onHover }) => {
+    const derived = useMemo(() => {
+        if (!streams) return null;
 
-    // 1. Extract time and heart rate data arrays
-    let timeArr = [];
-    let hrArr   = [];
+        let timeArr = [];
+        let hrArr = [];
 
-    if (Array.isArray(streams)) {
-        timeArr = streams.find(s => s.type === 'time')?.data || [];
-        hrArr   = streams.find(s => s.type === 'heartrate')?.data || [];
-    } else {
-        timeArr = streams.time?.data || [];
-        hrArr   = streams.heartrate?.data || [];
-    }
-
-    if (!hrArr || hrArr.length === 0) return null;
-
-    // Filter out invalid/zero heart rate points
-    const validPairs = [];
-    for (let i = 0; i < hrArr.length; i++) {
-        const bpm = hrArr[i];
-        if (bpm && bpm > 30 && bpm < 250) {
-            validPairs.push({
-                origIdx: i,
-                timeSec: timeArr[i] || 0,
-                bpm:     Math.round(bpm),
-            });
+        if (Array.isArray(streams)) {
+            timeArr = streams.find(s => s.type === 'time')?.data || [];
+            hrArr = streams.find(s => s.type === 'heartrate')?.data || [];
+        } else {
+            timeArr = streams.time?.data || [];
+            hrArr = streams.heartrate?.data || [];
         }
-    }
 
-    if (validPairs.length < 2) return null;
+        if (!hrArr || hrArr.length === 0) return null;
 
-    // Calculate stats
-    const bpms   = validPairs.map(p => p.bpm);
-    const minBpm = Math.min(...bpms);
-    const maxBpm = Math.max(...bpms);
-    const avgBpm = Math.round(bpms.reduce((a, b) => a + b, 0) / bpms.length);
+        const validPairs = [];
+        let minBpm = Infinity;
+        let maxBpm = -Infinity;
+        let sumBpm = 0;
 
-    // Downsample to max ~400 points for smooth performance
-    const targetPoints = 400;
-    const step = Math.max(1, Math.ceil(validPairs.length / targetPoints));
+        for (let i = 0; i < hrArr.length; i++) {
+            const raw = hrArr[i];
+            if (raw && raw > 30 && raw < 250) {
+                const bpm = Math.round(raw);
+                if (bpm < minBpm) minBpm = bpm;
+                if (bpm > maxBpm) maxBpm = bpm;
+                sumBpm += bpm;
+                validPairs.push({
+                    origIdx: i,
+                    timeSec: timeArr[i] || 0,
+                    bpm,
+                });
+            }
+        }
 
-    const chartData = [];
-    for (let i = 0; i < validPairs.length; i += step) {
-        chartData.push(validPairs[i]);
-    }
+        if (validPairs.length < 2) return null;
 
-    // Y-Axis domain with padding
-    const yMin = Math.max(30, minBpm - 10);
-    const yMax = Math.min(240, maxBpm + 10);
+        const avgBpm = Math.round(sumBpm / validPairs.length);
+
+        // Peak-preserving downsampling to ~200 points for smooth, fast SVG rendering
+        const targetPoints = 200;
+        const step = Math.max(1, Math.ceil(validPairs.length / targetPoints));
+
+        const chartData = [];
+        for (let i = 0; i < validPairs.length; i += step) {
+            let best = validPairs[i];
+            if (step > 1) {
+                const end = Math.min(validPairs.length, i + step);
+                for (let j = i + 1; j < end; j++) {
+                    if (validPairs[j].bpm > best.bpm) {
+                        best = validPairs[j];
+                    }
+                }
+            }
+            chartData.push(best);
+        }
+
+        const yMin = Math.max(30, minBpm - 10);
+        const yMax = Math.min(240, maxBpm + 10);
+
+        return { chartData, minBpm, maxBpm, avgBpm, yMin, yMax };
+    }, [streams]);
+
+    if (!derived) return null;
+
+    const { chartData, minBpm, maxBpm, avgBpm, yMin, yMax } = derived;
 
     return (
         <div style={{
@@ -177,12 +195,13 @@ const HeartRateChart = ({ streams, onHover }) => {
                             dot={false}
                             activeDot={{ r: 5, fill: '#ef4444', stroke: '#ffffff', strokeWidth: 2 }}
                             name="Heart Rate"
+                            isAnimationActive={false}
                         />
                     </AreaChart>
                 </ResponsiveContainer>
             </div>
         </div>
     );
-};
+});
 
 export default HeartRateChart;

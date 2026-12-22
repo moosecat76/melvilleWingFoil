@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { subscribeToJournalEntries, updateJournalEntry } from '../services/journalService';
 import { analyzeSession, formatDurationSec } from '../services/foilAnalysisService';
@@ -26,6 +26,16 @@ const SessionDetailPage = () => {
     const [allEntries, setAllEntries] = useState([]);
     const [analysis, setAnalysis] = useState(null);
     const [hoveredIndex, setHoveredIndex] = useState(null);
+    const hoverRafRef = useRef(null);
+    const handleChartHover = useCallback((idx) => {
+        if (hoverRafRef.current) cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = requestAnimationFrame(() => {
+            setHoveredIndex(prev => (prev === idx ? prev : idx));
+        });
+    }, []);
+    useEffect(() => () => {
+        if (hoverRafRef.current) cancelAnimationFrame(hoverRafRef.current);
+    }, []);
     const [selectedSegment, setSelectedSegment] = useState(null);
     const [coachLoading, setCoachLoading] = useState(false);
 
@@ -675,7 +685,7 @@ const SessionDetailPage = () => {
                     <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading chart...</div>}>
                         <FoilAnalysisChart
                             analysisData={analysis}
-                            onHover={setHoveredIndex}
+                            onHover={handleChartHover}
                             selectedSegment={selectedSegment}
                             onSelectSegment={setSelectedSegment}
                         />
@@ -763,7 +773,7 @@ const SessionDetailPage = () => {
             {entry.streams && (
                 <div style={{ marginBottom: '1.5rem' }}>
                     <Suspense fallback={null}>
-                        <HeartRateChart streams={entry.streams} onHover={setHoveredIndex} />
+                        <HeartRateChart streams={entry.streams} onHover={handleChartHover} />
                     </Suspense>
                 </div>
             )}

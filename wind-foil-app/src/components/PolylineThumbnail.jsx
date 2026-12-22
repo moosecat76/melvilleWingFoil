@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useId } from 'react';
 import { decodePolyline } from '../services/tcxService';
 import { Navigation } from 'lucide-react';
 
-const PolylineThumbnail = ({ polyline, summary_polyline, height = 110, className = '', style = {} }) => {
+const PolylineThumbnail = React.memo(({ polyline, summary_polyline, height = 110, className = '', style = {} }) => {
     const encoded = polyline || summary_polyline;
+    const gradId = useId();
 
     const { pathData, startPoint, endPoint, hasPoints } = useMemo(() => {
         if (!encoded || typeof encoded !== 'string') {
@@ -15,8 +16,8 @@ const PolylineThumbnail = ({ polyline, summary_polyline, height = 110, className
             return { pathData: '', startPoint: null, endPoint: null, hasPoints: false };
         }
 
-        // Downsample points if too dense for ultra-fast SVG rendering
-        const maxPoints = 250;
+        // Downsample points for ultra-fast SVG rendering
+        const maxPoints = 120;
         const step = Math.max(1, Math.floor(rawPoints.length / maxPoints));
         const points = [];
         for (let i = 0; i < rawPoints.length; i += step) {
@@ -95,13 +96,10 @@ const PolylineThumbnail = ({ polyline, summary_polyline, height = 110, className
                 style={{ width: '100%', height: '100%', display: 'block' }}
             >
                 <defs>
-                    <linearGradient id="thumbGrad" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.8} />
+                    <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.85} />
                         <stop offset="100%" stopColor="#818cf8" stopOpacity={0.95} />
                     </linearGradient>
-                    <filter id="thumbGlow" x="-20%" y="-20%" width="140%" height="140%">
-                        <feDropShadow dx="0" dy="1" stdDeviation="2" floodColor="#38bdf8" floodOpacity="0.45" />
-                    </filter>
                 </defs>
 
                 {/* Subtle coordinate grid lines */}
@@ -114,11 +112,10 @@ const PolylineThumbnail = ({ polyline, summary_polyline, height = 110, className
                 <path
                     d={pathData}
                     fill="none"
-                    stroke="url(#thumbGrad)"
+                    stroke={`url(#${gradId})`}
                     strokeWidth="2.8"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    filter="url(#thumbGlow)"
                 />
 
                 {/* Start Point (Green) */}
@@ -143,10 +140,9 @@ const PolylineThumbnail = ({ polyline, summary_polyline, height = 110, className
                     gap: '4px',
                     fontSize: '0.68rem',
                     color: 'var(--text-secondary)',
-                    background: 'rgba(15, 23, 42, 0.75)',
+                    background: 'rgba(15, 23, 42, 0.85)',
                     padding: '2px 6px',
                     borderRadius: '4px',
-                    backdropFilter: 'blur(4px)',
                     border: '1px solid rgba(255,255,255,0.08)'
                 }}
             >
@@ -155,6 +151,6 @@ const PolylineThumbnail = ({ polyline, summary_polyline, height = 110, className
             </div>
         </div>
     );
-};
+});
 
 export default PolylineThumbnail;
