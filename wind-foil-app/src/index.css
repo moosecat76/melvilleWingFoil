@@ -153,6 +153,127 @@ html, body {
   color: var(--text-primary) !important;
 }
 
+.wind-chart-panel {
+  padding: 2rem;
+  height: 420px;
+  display: flex;
+  flex-direction: column;
+}
+
+.wind-chart-plot-area {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  position: relative;
+}
+
+.wind-chart-tooltip {
+  background-color: rgba(15, 23, 42, 0.34);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  padding: 7px 9px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  min-width: 136px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(15, 23, 42, 0.9);
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wind-chart-tooltip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.wind-chart-tooltip-time {
+  color: var(--accent-primary);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.wind-chart-tooltip-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.45);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.wind-chart-tooltip-close:hover,
+.wind-chart-tooltip-close:active {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.wind-chart-tooltip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wind-chart-tooltip-row {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.wind-chart-tooltip-dir {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.wind-chart-tooltip-observed {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+@media (max-width: 640px) {
+  .wind-chart-panel {
+    padding: 1rem 0.75rem;
+    height: 390px;
+  }
+
+  .wind-chart-tooltip {
+    background-color: rgba(15, 23, 42, 0.24);
+    backdrop-filter: blur(1.5px);
+    -webkit-backdrop-filter: blur(1.5px);
+    border-color: rgba(148, 163, 184, 0.24);
+    padding: 5px 7px;
+    font-size: 0.74rem;
+    line-height: 1.28;
+    min-width: 118px;
+  }
+
+  .wind-chart-tooltip-close {
+    width: 24px;
+    height: 24px;
+  }
+
+  .wind-chart-tooltip-observed {
+    font-size: 0.71rem;
+  }
+}
+
 /* Wind Compass */
 .wind-compass {
   transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);

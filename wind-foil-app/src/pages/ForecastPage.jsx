@@ -14,6 +14,8 @@ import GearSelector from '../components/GearSelector';
 import LocationManager from '../components/LocationManager';
 import BestTime from '../components/BestTime';
 import SimilarSessionsCard from '../components/SimilarSessionsCard';
+import WindChartTooltip from '../components/WindChartTooltip';
+import { useDismissibleTooltip } from '../hooks/useDismissibleTooltip';
 import { getJournalEntries, subscribeToJournalEntries } from '../services/journalService';
 import { getStoredGeminiKey, setStoredGeminiKey } from '../services/aiCoachService';
 import { exportData, importData } from '../services/storageService';
@@ -96,6 +98,14 @@ const ForecastPage = () => {
         }
         return 7;
     });
+
+    const {
+        chartContainerRef,
+        containerProps,
+        chartHandlers,
+        tooltipActive,
+        dismissFromInside,
+    } = useDismissibleTooltip(`${forecastDays}-${currentLocation.id}`);
 
     useEffect(() => {
         if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -740,7 +750,7 @@ const ForecastPage = () => {
                 />
 
                 {/* Main Forecast Chart (3-Day on Mobile, 7-Day on Desktop) with Gust Band & Nighttime Shading */}
-                <div className="glass-panel" style={{ padding: '2rem', height: '420px' }}>
+                <div className="glass-panel wind-chart-panel">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '1rem' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                             <h3 className="card-title" style={{ margin: 0 }}>{forecastDays}-Day Forecast</h3>
@@ -788,8 +798,9 @@ const ForecastPage = () => {
                             </span>
                         </div>
                     </div>
-                    <ResponsiveContainer width="100%" height="90%">
-                        <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                    <div ref={chartContainerRef} className="wind-chart-plot-area" {...containerProps}>
+                        <ResponsiveContainer width="100%" height="100%">
+                            <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }} {...chartHandlers}>
                             <defs>
                                 <linearGradient id="colorSpeed" x1="0" y1="0" x2="0" y2="1">
                                     <stop offset="5%" stopColor="var(--accent-primary)" stopOpacity={0.3} />
@@ -834,54 +845,9 @@ const ForecastPage = () => {
                             />
 
                             <Tooltip
-                                content={({ active, payload, label }) => {
-                                    if (active && payload && payload.length) {
-                                        const data = payload[0].payload;
-                                        return (
-                                            <div style={{ backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)', padding: '10px', borderRadius: '8px' }}>
-                                                <p style={{ color: 'var(--accent-primary)', marginBottom: '5px', fontWeight: 600 }}>{data.displayDate} {data.label}</p>
-                                                <p style={{ color: 'var(--text-primary)', margin: 0 }}>
-                                                    Speed: <strong>{data.chartSpeed}</strong> {unitLabel}
-                                                </p>
-                                                <p style={{ color: '#fbbf24', fontSize: '0.9rem', margin: 0 }}>
-                                                    Gusts: <strong>{data.chartGusts}</strong> {unitLabel}
-                                                </p>
-                                                {data.tide != null && (
-                                                    <p style={{ color: '#60a5fa', fontSize: '0.85rem', margin: 0 }}>
-                                                        Tide: <strong>{data.tide.toFixed(2)} m</strong>
-                                                    </p>
-                                                )}
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '5px', color: 'var(--text-secondary)' }}>
-                                                    Direction: {data.direction}°
-                                                    <ArrowUp size={14} style={{ transform: `rotate(${data.direction + 180}deg)` }} />
-                                                </div>
-                                                {data.observedSpeed != null && (
-                                                    <div style={{ marginTop: '8px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
-                                                        <p style={{ color: 'var(--status-success)', margin: 0 }}>
-                                                            Observed (BOM): <strong>{data.observedSpeed}</strong> {unitLabel}
-                                                        </p>
-                                                        {data.observedGusts != null && (
-                                                            <p style={{ color: 'var(--status-success)', fontSize: '0.85rem', margin: 0 }}>
-                                                                Observed Gusts: <strong>{data.observedGusts}</strong> {unitLabel}
-                                                            </p>
-                                                        )}
-                                                        {(data.observedDirection != null || data.observedDirectionText) && (
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '3px', color: 'var(--status-success)', fontSize: '0.85rem' }}>
-                                                                Observed Dir: {data.observedDirection != null
-                                                                    ? `${data.observedDirection}°${data.observedDirectionText ? ` (${data.observedDirectionText})` : ''}`
-                                                                    : data.observedDirectionText}
-                                                                {data.observedDirection != null && (
-                                                                    <ArrowUp size={13} style={{ transform: `rotate(${data.observedDirection + 180}deg)` }} />
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    }
-                                    return null;
-                                }}
+                                active={tooltipActive}
+                                wrapperStyle={{ zIndex: 20, outline: 'none' }}
+                                content={<WindChartTooltip unitLabel={unitLabel} onDismiss={dismissFromInside} />}
                             />
 
                             {/* Nighttime Shading Bands */}
@@ -999,8 +965,9 @@ const ForecastPage = () => {
                                 opacity={0.6}
                             />
 
-                        </ComposedChart>
-                    </ResponsiveContainer>
+                            </ComposedChart>
+                        </ResponsiveContainer>
+                    </div>
                 </div>
 
                 {/* Launch Location Map with Live Wind & Ideal Sector Cone */}

@@ -14,6 +14,8 @@ import LocationManager from './LocationManager';
 import Journal from './Journal';
 import BestTime from './BestTime';
 import TodayForecastChart from './TodayForecastChart';
+import WindChartTooltip from './WindChartTooltip';
+import { useDismissibleTooltip } from '../hooks/useDismissibleTooltip';
 import { exportData, importData } from '../services/storageService';
 import { initiateGoogleFitAuth, handleGoogleFitCallback, getGoogleFitUserAsync, disconnectGoogleFit } from '../services/googleFitService';
 import { Download, Upload, Database, Wifi } from 'lucide-react';
@@ -43,6 +45,13 @@ const CustomArrowDot = (props) => {
 
 const Dashboard = () => {
     const { currentLocation } = useLocation();
+    const {
+        chartContainerRef,
+        containerProps,
+        chartHandlers,
+        tooltipActive,
+        dismissFromInside,
+    } = useDismissibleTooltip(currentLocation.id);
     const { user, loading: authLoading } = useAuth();
     const [googleFitUser, setGoogleFitUser] = useState(null);
     const [gfitAuthLoading, setGfitAuthLoading] = useState(false);
@@ -466,11 +475,12 @@ const Dashboard = () => {
                 <TodayForecastChart data={todayChartData} unitLabel={unitLabel} />
 
                 {/* Main Chart */}
-                <div className="glass-panel" style={{ padding: '2rem', height: '400px' }}>
+                <div className="glass-panel wind-chart-panel">
                     <h3 className="card-title">7-Day Forecast (Arrows show direction)</h3>
-                    <ResponsiveContainer width="100%" height="100%">
-                        {/* Use chartData which has converted units */}
-                        <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                    <div ref={chartContainerRef} className="wind-chart-plot-area" {...containerProps}>
+                        <ResponsiveContainer width="100%" height="100%">
+                            {/* Use chartData which has converted units */}
+                            <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }} {...chartHandlers}>
                             <defs>
                                 <linearGradient id="colorSpeed" x1="0" y1="0" x2="0" y2="1">
                                     <stop offset="5%" stopColor="var(--accent-primary)" stopOpacity={0.3} />
@@ -515,27 +525,9 @@ const Dashboard = () => {
                             />
 
                             <Tooltip
-                                content={({ active, payload, label }) => {
-                                    if (active && payload && payload.length) {
-                                        const data = payload[0].payload;
-                                        return (
-                                            <div style={{ backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)', padding: '10px', borderRadius: '8px' }}>
-                                                <p style={{ color: 'var(--accent-primary)', marginBottom: '5px', fontWeight: 600 }}>{data.displayDate} {data.label}</p>
-                                                <p style={{ color: 'var(--text-primary)', margin: 0 }}>
-                                                    Speed: <strong>{data.chartSpeed}</strong> {unitLabel}
-                                                </p>
-                                                <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: 0 }}>
-                                                    Gusts: {data.chartGusts} {unitLabel}
-                                                </p>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '5px', color: 'var(--text-secondary)' }}>
-                                                    Direction: {data.direction}°
-                                                    <ArrowUp size={14} style={{ transform: `rotate(${data.direction + 180}deg)` }} />
-                                                </div>
-                                            </div>
-                                        );
-                                    }
-                                    return null;
-                                }}
+                                active={tooltipActive}
+                                wrapperStyle={{ zIndex: 20, outline: 'none' }}
+                                content={<WindChartTooltip unitLabel={unitLabel} onDismiss={dismissFromInside} />}
                             />
 
                             {/* Day Separators - Vertical Grid Lines at Midnight */}
@@ -610,8 +602,9 @@ const Dashboard = () => {
                                 opacity={0.6}
                             />
 
-                        </ComposedChart>
-                    </ResponsiveContainer>
+                            </ComposedChart>
+                        </ResponsiveContainer>
+                    </div>
                 </div>
 
                 <div className="glass-panel" style={{ padding: '2rem' }}>
